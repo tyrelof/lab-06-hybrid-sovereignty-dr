@@ -1,0 +1,55 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+
+Vagrant.configure("2") do |config|
+  # Lightweight Alpine or Ubuntu base for running Docker
+  config.vm.box = "ubuntu/jammy64"
+  config.vm.hostname = "sovereign-db"
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.name = "Lab06-Sovereign-DB"
+    vb.memory = "2048"
+    vb.cpus = 2
+  end
+
+  # Connect internal NIC (matching the Cisco INSIDE network)
+  config.vm.network "private_network", ip: "192.168.0.10", virtualbox__intnet: "intnet"
+
+  # Provisioning script to install Docker, mount the NFS Storage Gateway, and run PostgreSQL
+  config.vm.provision "shell", inline: <<-SHELL
+    export DEBIAN_FRONTEND=noninteractive
+    
+    echo "Installing Docker and NFS Client..."
+    apt-get update
+    apt-get install -y docker.io nfs-common postgresql-client
+    systemctl enable docker
+    systemctl start docker
+    usermod -aG docker vagrant
+
+    echo "Configuring Routing to AWS VPC via Cisco Router..."
+    # Ensure default route points to Cisco C8000V
+    ip route del default
+    ip route add default via 192.168.0.1
+
+    echo "Setting up Storage Gateway Mount Point for DR Backups..."
+    mkdir -p /mnt/dr-backup
+    
+    # NOTE: The Storage Gateway IP will be parsed from Terraform outputs later.
+    # For now, we prepare the mount structure.
+    # e.g., mount -t nfs -o nolock,hard <STORAGE_GATEWAY_IP>:/<S3_SHARE_NAME> /mnt/dr-backup
+
+    echo "Deploying Sovereign PostgreSQL Docker Container..."
+    # Run a local PostgreSQL instance. In production, volumes would map to the NFS share, 
+    # but for performance we run it locally and backup to NFS.
+    docker run -d \
+      --name sovereign-postgres \
+      -e POSTGRES_PASSWORD=SovereignSecureP@ss123 \
+      -e POSTGRES_USER=postgres \
+      -e POSTGRES_DB=postgres \
+      -v /var/lib/postgresql/data:/var/lib/postgresql/data \
+      -p 5432:5432 \
+      postgres:16.1-alpine
+      
+    echo "Sovereign Database Node is online at 192.168.0.10:5432"
+  SHELL
+end

@@ -1,0 +1,36 @@
+! ==============================================================================
+! Cisco ZBPF Update - Allow Inbound AWS Queries to Sovereign DB
+! ==============================================================================
+!
+! By default, our ZBPF configuration in Lab 04 only permitted traffic from INSIDE 
+! to OUTSIDE. To repatriate the database while keeping compute in AWS, we must 
+! allow the EKS Worker Nodes (OUTSIDE) to initiate connections to the new 
+! Sovereign DB at 192.168.0.10:5432 (INSIDE).
+
+conf t
+
+! Create an ACL specifically for EKS to Sovereign DB traffic
+ip access-list extended AWS-TO-SOVEREIGN-DB-ACL
+ permit tcp 10.4.0.0 0.0.255.255 host 192.168.0.10 eq 5432
+exit
+
+! Create the Class-Map
+class-map type inspect match-any OUTSIDE-TO-INSIDE-CLASS
+ match access-group name AWS-TO-SOVEREIGN-DB-ACL
+exit
+
+! Create the Policy-Map
+policy-map type inspect OUTSIDE-TO-INSIDE-POLICY
+ class type inspect OUTSIDE-TO-INSIDE-CLASS
+  inspect
+ class class-default
+  drop log
+exit
+
+! Apply Policy to the Zone-Pair
+zone-pair security OUTSIDE-TO-INSIDE source OUTSIDE destination INSIDE
+ service-policy type inspect OUTSIDE-TO-INSIDE-POLICY
+exit
+
+end
+write memory
